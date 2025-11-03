@@ -2,10 +2,12 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
+/// this version can send the mosque uid from app
+
 void main() => runApp(const MyApp());
 
 class MyApp extends StatelessWidget {
-  const MyApp();
+  const MyApp({Key? key}) : super(key: key);
 
   @override
   Widget build(BuildContext context) {
@@ -38,6 +40,17 @@ class _SetupWorkflowState extends State<SetupWorkflow> {
 
   List<Map<String, dynamic>> wifiList = [];
   String status = "Idle";
+
+  // NEW: Mosque UUID controller
+  final TextEditingController _mosqueUuidController = TextEditingController(
+    text: "f9a51508-05b7-4324-a7e8-4acbc2893c02", // Default value
+  );
+
+  @override
+  void dispose() {
+    _mosqueUuidController.dispose();
+    super.dispose();
+  }
 
   void _scanForDevice() async {
     setState(() => status = "Scanning for devices...");
@@ -116,12 +129,23 @@ class _SetupWorkflowState extends State<SetupWorkflow> {
     }
   }
 
+  // UPDATED: Now includes mosque UUID
   void _sendCredentials(String ssid, String password) async {
     try {
       if (_writeChar == null) return;
-      final jsonStr = jsonEncode({"ssid": ssid, "password": password});
+
+      final mosqueUuid = _mosqueUuidController.text.trim();
+
+      // Send JSON with ssid, password, and mosque_uuid
+      final jsonStr = jsonEncode({
+        "ssid": ssid,
+        "password": password,
+        "mosque_uuid": mosqueUuid,
+      });
+
+      debugPrint("📤 Sending: $jsonStr");
       await _writeChar!.write(utf8.encode(jsonStr));
-      setState(() => status = "Credentials sent");
+      setState(() => status = "Credentials and Mosque UUID sent");
     } catch (e) {
       debugPrint("❌ Error sending credentials: $e");
       setState(() => status = "Failed to send credentials: $e");
@@ -131,22 +155,43 @@ class _SetupWorkflowState extends State<SetupWorkflow> {
 
   void _showWifiInput(Map<String, dynamic> network) {
     final ssid = network["ssid"];
-    final controller = TextEditingController();
+    final passwordController = TextEditingController();
 
     showDialog(
       context: context,
       builder:
           (_) => AlertDialog(
             title: Text("Connect to $ssid"),
-            content: TextField(
-              controller: controller,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: "Password"),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: passwordController,
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: "Wi-Fi Password",
+                    prefixIcon: Icon(Icons.lock),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _mosqueUuidController,
+                  decoration: const InputDecoration(
+                    labelText: "Mosque UUID",
+                    prefixIcon: Icon(Icons.mosque),
+                    helperText: "MAWAQIT Mosque UUID",
+                  ),
+                ),
+              ],
             ),
             actions: [
               TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text("Cancel"),
+              ),
+              ElevatedButton(
                 onPressed: () {
-                  _sendCredentials(ssid, controller.text.trim());
+                  _sendCredentials(ssid, passwordController.text.trim());
                   Navigator.pop(context);
                 },
                 child: const Text("Send"),
@@ -165,7 +210,7 @@ class _SetupWorkflowState extends State<SetupWorkflow> {
         const SizedBox(height: 16),
         ...children,
         const SizedBox(height: 16),
-        Text("Status: $status"),
+        Text("Status: $status", style: const TextStyle(fontSize: 14)),
       ],
     ),
   );
@@ -179,31 +224,76 @@ class _SetupWorkflowState extends State<SetupWorkflow> {
         physics: const NeverScrollableScrollPhysics(),
         children: [
           _step("Step 1: Scan for ESP32", [
-            ElevatedButton(
+            ElevatedButton.icon(
               onPressed: _scanForDevice,
-              child: const Text("Scan for Bluetooth Devices"),
+              icon: const Icon(Icons.bluetooth_searching),
+              label: const Text("Scan for Bluetooth Devices"),
             ),
           ]),
           _step("Step 2: Connect to ESP32", [
-            ElevatedButton(
+            ElevatedButton.icon(
               onPressed: _connectToDevice,
-              child: const Text("Connect & Subscribe to Wi-Fi Notifications"),
+              icon: const Icon(Icons.bluetooth_connected),
+              label: const Text("Connect & Subscribe to Notifications"),
             ),
           ]),
           _step("Step 3: Select Wi-Fi", [
+            // NEW: Mosque UUID input at the top
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: TextField(
+                  controller: _mosqueUuidController,
+                  decoration: const InputDecoration(
+                    labelText: "Mosque UUID (MAWAQIT)",
+                    prefixIcon: Icon(Icons.mosque),
+                    border: OutlineInputBorder(),
+                    helperText: "Enter your mosque UUID from MAWAQIT",
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              "Select a Wi-Fi Network:",
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
             wifiList.isEmpty
-                ? const Center(child: Text("Waiting for Wi-Fi list..."))
+                ? const Expanded(
+                  child: Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        CircularProgressIndicator(),
+                        SizedBox(height: 16),
+                        Text("Waiting for Wi-Fi list..."),
+                      ],
+                    ),
+                  ),
+                )
                 : Expanded(
                   child: ListView.builder(
                     itemCount: wifiList.length,
                     itemBuilder: (context, index) {
                       final net = wifiList[index];
-                      return ListTile(
-                        title: Text(net['ssid']),
-                        subtitle: Text("Signal: ${net['rssi']} dBm"),
-                        trailing:
-                            net['secured'] ? const Icon(Icons.lock) : null,
-                        onTap: () => _showWifiInput(net),
+                      return Card(
+                        child: ListTile(
+                          leading: Icon(
+                            Icons.wifi,
+                            color: _getSignalColor(net['rssi']),
+                          ),
+                          title: Text(net['ssid']),
+                          subtitle: Text("Signal: ${net['rssi']} dBm"),
+                          trailing:
+                              net['secured']
+                                  ? const Icon(Icons.lock, color: Colors.amber)
+                                  : const Icon(
+                                    Icons.lock_open,
+                                    color: Colors.green,
+                                  ),
+                          onTap: () => _showWifiInput(net),
+                        ),
                       );
                     },
                   ),
@@ -216,7 +306,7 @@ class _SetupWorkflowState extends State<SetupWorkflow> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            ElevatedButton(
+            ElevatedButton.icon(
               onPressed: () {
                 if (_pageController.page! > 0) {
                   _pageController.previousPage(
@@ -225,9 +315,10 @@ class _SetupWorkflowState extends State<SetupWorkflow> {
                   );
                 }
               },
-              child: const Text("Back"),
+              icon: const Icon(Icons.arrow_back),
+              label: const Text("Back"),
             ),
-            ElevatedButton(
+            ElevatedButton.icon(
               onPressed: () {
                 if (_pageController.page! < 2) {
                   _pageController.nextPage(
@@ -236,11 +327,18 @@ class _SetupWorkflowState extends State<SetupWorkflow> {
                   );
                 }
               },
-              child: const Text("Next"),
+              icon: const Icon(Icons.arrow_forward),
+              label: const Text("Next"),
             ),
           ],
         ),
       ),
     );
+  }
+
+  Color _getSignalColor(int rssi) {
+    if (rssi > -50) return Colors.green;
+    if (rssi > -70) return Colors.orange;
+    return Colors.red;
   }
 }
